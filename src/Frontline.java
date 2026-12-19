@@ -84,27 +84,93 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         FeedLine(String t, Color c) { text = t; color = c; }
     }
 
-    // ------------------------------------------------------------------ map
-    // Left half (20 cols) of the top half (14 rows); mirrored both ways to build the full arena.
-    // # wall   1 spawn   S/M weapons (shotgun, smg)   H health   G grenades
-    static final String[] HALF = {
-        "####################",
-        "#1..................",
-        "#...................",
-        "#..####.......###...",
-        "#..#............#...",
-        "#..#....S.......#...",
-        "#.......####........",
-        "#...............H...",
-        "#..###.............#",
-        "#....#.....##......#",
-        "#....#.....##..M....",
-        "#1.........G........",
-        "#...................",
-        "####.....###........",
+    // ------------------------------------------------------------------ maps
+    // Each map is the left half (20 cols) of the top half (14 rows), mirrored both ways, so it is always fair.
+    // #  wall      ~  water (slows you down, bullets fly over it)      1  spawn point
+    // S  shotgun   M  SMG   H  health   G  grenades       (a sniper rifle always sits in the centre)
+    // Keep pickups out of the last row and last column: those get mirrored right next to themselves.
+    record MapDef(String name, String desc, String[] half,
+                  Color ground, Color speck, Color wall, Color wallTop, Color wallEdge, Color water) { }
+
+    static final MapDef[] MAPS = {
+        new MapDef("OUTPOST", "Open field with scattered cover. A good all-rounder.", new String[]{
+            "####################",
+            "#1..................",
+            "#...................",
+            "#..####.......###...",
+            "#..#............#...",
+            "#..#....S.......#...",
+            "#.......####........",
+            "#...............H...",
+            "#..###.............#",
+            "#....#.....##......#",
+            "#....#.....##..M....",
+            "#1.........G........",
+            "#...................",
+            "####.....###........",
+        }, new Color(58, 62, 48), new Color(64, 68, 53), new Color(120, 112, 95), new Color(140, 132, 112),
+           new Color(95, 88, 74), new Color(50, 90, 130)),
+
+        new MapDef("DUST TOWN", "Desert village. Fight through buildings and narrow doorways.", new String[]{
+            "####################",
+            "#1......#...........",
+            "#.......#...........",
+            "#...#####...######..",
+            "#...........#....#..",
+            "#.....S.....#.H..#..",
+            "#####.......###.##..",
+            "#...................",
+            "#..######....###....",
+            "#..#....#....#......",
+            "#..#.G..........M...",
+            "#1.#....#....#......",
+            "#..###.##....###....",
+            "#...................",
+        }, new Color(196, 168, 118), new Color(184, 156, 106), new Color(160, 110, 70), new Color(185, 135, 90),
+           new Color(120, 80, 50), new Color(60, 120, 150)),
+
+        new MapDef("FROZEN RIVER", "Snowfield cut by an icy river. Hold the bridges or wade across slowly.", new String[]{
+            "####################",
+            "#1................~~",
+            "#.................~~",
+            "#...####........S...",
+            "#...#.............~~",
+            "#...#....##.......~~",
+            "#........##....#..~~",
+            "#..............#..~~",
+            "#..##.............~~",
+            "#..##......H......~~",
+            "#1.......#..........",
+            "#........#...G....~~",
+            "#.....M...........~~",
+            "####..............~~",
+        }, new Color(225, 232, 240), new Color(205, 215, 228), new Color(110, 120, 135), new Color(150, 160, 175),
+           new Color(80, 88, 100), new Color(90, 150, 200)),
+
+        new MapDef("WAREHOUSE", "Tight corridors between storage racks. Shotgun territory.", new String[]{
+            "####################",
+            "#1..................",
+            "#..##.##.##.##.##...",
+            "#..##.##.##.##.##...",
+            "#...................",
+            "#.###.#####.####..S.",
+            "#.....#.......#.....",
+            "#.H...#..M....#.###.",
+            "#.....#.......#.....",
+            "#.###.###.#####.###.",
+            "#1..................",
+            "#..##.##.##.##.##.#.",
+            "#..##.##.G#.##.##.#.",
+            "#...........#.......",
+        }, new Color(70, 72, 76), new Color(78, 80, 84), new Color(150, 95, 45), new Color(180, 120, 60),
+           new Color(100, 60, 30), new Color(60, 100, 140)),
     };
 
+    int mapIndex = 0;
+    MapDef map = MAPS[0];
+
     final boolean[][] wall = new boolean[ROWS][COLS];
+    final boolean[][] water = new boolean[ROWS][COLS];
     final List<Point2D.Double> spawns1 = new ArrayList<>(), spawns2 = new ArrayList<>();
     final List<Pickup> pickups = new ArrayList<>();
 
@@ -145,8 +211,12 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
     }
 
     void buildMap() {
+        map = MAPS[mapIndex];
+        spawns1.clear(); spawns2.clear(); pickups.clear();
         for (int r = 0; r < ROWS; r++) {
-            String half = HALF[Math.min(r, ROWS - 1 - r)];
+            Arrays.fill(wall[r], false);
+            Arrays.fill(water[r], false);
+            String half = map.half()[Math.min(r, ROWS - 1 - r)];
             for (int c = 0; c < COLS; c++) {
                 int hc = Math.min(c, COLS - 1 - c);
                 char ch = hc < half.length() ? half.charAt(hc) : '.';
@@ -154,6 +224,7 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
                 double cx = c * TILE + TILE / 2.0, cy = r * TILE + TILE / 2.0;
                 switch (ch) {
                     case '#' -> wall[r][c] = true;
+                    case '~' -> water[r][c] = true;
                     case '1' -> (rightSide ? spawns2 : spawns1).add(new Point2D.Double(cx, cy));
                     case 'S', 'M', 'N', 'H', 'G' -> pickups.add(new Pickup(cx, cy, ch));
                     default -> { }
@@ -234,6 +305,7 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         if (dx != 0 || dy != 0) {
             double len = Math.hypot(dx, dy);
             double speed = p.weapon == Weapon.SNIPER ? 2.2 : p.weapon == Weapon.SMG ? 3.0 : 2.6;
+            if (inWater(p.x, p.y)) speed *= 0.5;
             moveWithCollision(p, dx / len * speed, dy / len * speed);
             double target = Math.atan2(dy, dx);
             p.angle = turnToward(p.angle, target, 0.35);
@@ -433,6 +505,11 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         return false;
     }
 
+    boolean inWater(double x, double y) {
+        int c = (int) (x / TILE), r = (int) (y / TILE);
+        return r >= 0 && c >= 0 && r < ROWS && c < COLS && water[r][c];
+    }
+
     boolean solidAt(double x, double y) {
         int c = (int) Math.floor(x / TILE), r = (int) Math.floor(y / TILE);
         return r < 0 || c < 0 || r >= ROWS || c >= COLS || wall[r][c];
@@ -496,32 +573,44 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         drawHud(g);
 
         if (state == State.MENU) drawMenu(g);
-        else if (state == State.PAUSED) overlay(g, "PAUSED", "Press P to resume", Color.YELLOW);
+        else if (state == State.PAUSED) overlay(g, "PAUSED", "P resume   -   M quit to menu", Color.YELLOW);
         else if (state == State.OVER) {
             Player w = p1.kills >= KILLS_TO_WIN ? p1 : p2;
-            overlay(g, w.name + " WINS", p1.kills + " - " + p2.kills + "      Press ENTER for a rematch", w.color);
+            overlay(g, w.name + " WINS", p1.kills + " - " + p2.kills + "      ENTER rematch   -   M change map", w.color);
         }
     }
 
     void drawMap(Graphics2D g) {
-        g.setColor(new Color(58, 62, 48));
+        g.setColor(map.ground());
         g.fillRect(0, 0, MAP_W, MAP_H);
         // ground texture
-        g.setColor(new Color(64, 68, 53));
+        g.setColor(map.speck());
         for (int r = 0; r < ROWS; r++)
             for (int c = 0; c < COLS; c++)
                 if (((r * 7 + c * 13) % 5) == 0) g.fillRect(c * TILE + 6, r * TILE + 9, 3, 3);
+        // water with moving ripples
+        for (int r = 0; r < ROWS; r++)
+            for (int c = 0; c < COLS; c++) {
+                if (!water[r][c]) continue;
+                int x = c * TILE, y = r * TILE;
+                g.setColor(map.water());
+                g.fillRect(x, y, TILE, TILE);
+                g.setColor(map.water().brighter());
+                int off = (int) ((ticks / 3 + r * 5) % TILE);
+                g.drawLine(x + off, y + 8, Math.min(x + TILE - 1, x + off + 8), y + 8);
+                g.drawLine(x + (off + 12) % TILE, y + 18, Math.min(x + TILE - 1, x + (off + 12) % TILE + 6), y + 18);
+            }
         for (int r = 0; r < ROWS; r++)
             for (int c = 0; c < COLS; c++) {
                 if (!wall[r][c]) continue;
                 int x = c * TILE, y = r * TILE;
                 g.setColor(new Color(30, 30, 26));
                 g.fillRect(x + 3, y + 3, TILE, TILE);           // shadow
-                g.setColor(new Color(120, 112, 95));
+                g.setColor(map.wall());
                 g.fillRect(x, y, TILE, TILE);
-                g.setColor(new Color(140, 132, 112));
+                g.setColor(map.wallTop());
                 g.fillRect(x, y, TILE, 4);
-                g.setColor(new Color(95, 88, 74));
+                g.setColor(map.wallEdge());
                 g.drawRect(x, y, TILE - 1, TILE - 1);
             }
     }
@@ -609,8 +698,9 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
     void label(Graphics2D g, String s, int cx, int y) {
         g.setFont(new Font("SansSerif", Font.BOLD, 9));
         FontMetrics fm = g.getFontMetrics();
-        g.setColor(new Color(0, 0, 0, 150));
-        g.drawString(s, cx - fm.stringWidth(s) / 2 + 1, y + 1);
+        int w = fm.stringWidth(s);
+        g.setColor(new Color(0, 0, 0, 120));
+        g.fillRoundRect(cx - w / 2 - 3, y - 9, w + 6, 12, 4, 4);
         g.setColor(Color.WHITE);
         g.drawString(s, cx - fm.stringWidth(s) / 2, y);
     }
@@ -697,23 +787,30 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
     }
 
     void drawMenu(Graphics2D g) {
-        g.setColor(new Color(0, 0, 0, 200));
+        g.setColor(new Color(0, 0, 0, 185));
         g.fillRect(0, 0, MAP_W, MAP_H + HUD_H);
-        centered(g, "FRONTLINE DUEL", 64, new Color(240, 200, 60), 150);
-        centered(g, "2-player top-down shooter   -   first to " + KILLS_TO_WIN + " kills wins", 18, Color.LIGHT_GRAY, 190);
+        centered(g, "FRONTLINE DUEL", 64, new Color(240, 200, 60), 120);
+        centered(g, "2-player top-down shooter   -   first to " + KILLS_TO_WIN + " kills wins", 18, Color.LIGHT_GRAY, 155);
 
-        int y = 270;
+        // map selector
+        g.setColor(new Color(0, 0, 0, 170));
+        g.fillRoundRect(MAP_W / 2 - 300, 180, 600, 95, 16, 16);
+        centered(g, "MAP  " + (mapIndex + 1) + " / " + MAPS.length, 14, Color.GRAY, 202);
+        centered(g, "<    " + map.name() + "    >", 30, Color.WHITE, 238);
+        centered(g, map.desc(), 15, Color.LIGHT_GRAY, 262);
+
+        int y = 330;
         centered(g, "ALPHA (left)", 22, p1.color, y);
         centered(g, "WASD move   -   F or SPACE shoot   -   G or Q grenade   -   R or E reload", 16, Color.WHITE, y + 26);
         centered(g, "BRAVO (right)", 22, p2.color, y + 80);
         centered(g, "ARROWS move   -   /  shoot   -   .  grenade   -   ,  reload   (or Numpad 0 / 1 / 2)", 16, Color.WHITE, y + 106);
 
-        centered(g, "You aim where you walk. Grab SHOTGUN, SMG and SNIPER pickups, health and grenades.", 15, Color.LIGHT_GRAY, y + 170);
-        centered(g, "Stay out of fire for 4 seconds to regenerate health.", 15, Color.LIGHT_GRAY, y + 192);
+        centered(g, "You aim where you walk. Grab SHOTGUN, SMG and SNIPER pickups, health and grenades.", 15, Color.LIGHT_GRAY, y + 160);
+        centered(g, "Stay out of fire for 4 seconds to regenerate health. Water slows you down.", 15, Color.LIGHT_GRAY, y + 182);
 
         if ((System.currentTimeMillis() / 500) % 2 == 0)
-            centered(g, "Press ENTER to deploy", 26, Color.WHITE, y + 260);
-        centered(g, "P pause   -   ESC quit", 14, Color.GRAY, y + 290);
+            centered(g, "Press ENTER to deploy", 26, Color.WHITE, y + 245);
+        centered(g, "A / D  or  LEFT / RIGHT  pick map   -   P pause   -   M menu   -   ESC quit", 14, Color.GRAY, y + 275);
     }
 
     void centered(Graphics2D g, String s, int size, Color c, int y) {
@@ -732,7 +829,18 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         if (k == KeyEvent.VK_ENTER && (state == State.MENU || state == State.OVER)) newMatch();
         else if (k == KeyEvent.VK_P && state == State.PLAYING) state = State.PAUSED;
         else if (k == KeyEvent.VK_P && state == State.PAUSED) state = State.PLAYING;
+        else if (k == KeyEvent.VK_M && (state == State.PAUSED || state == State.OVER)) {
+            state = State.MENU;
+            bullets.clear(); grenades.clear(); particles.clear(); feed.clear();
+        } else if (state == State.MENU && (k == KeyEvent.VK_LEFT || k == KeyEvent.VK_A)) changeMap(-1);
+        else if (state == State.MENU && (k == KeyEvent.VK_RIGHT || k == KeyEvent.VK_D)) changeMap(1);
         else if (k == KeyEvent.VK_ESCAPE) System.exit(0);
+    }
+
+    void changeMap(int dir) {
+        mapIndex = (mapIndex + dir + MAPS.length) % MAPS.length;
+        buildMap();
+        sound.play("pickup");
     }
 
     @Override public void keyReleased(KeyEvent e) { held.remove(e.getKeyCode()); }
