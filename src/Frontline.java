@@ -25,6 +25,19 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
 
     enum State { MENU, PLAYING, PAUSED, OVER }
 
+    enum Difficulty {
+        //    label    reaction(ticks) aimError(rad) fireCone(rad) smart(grenades, pickups, dodging)
+        EASY  ("Easy",   45, 0.30, 0.20, false),
+        NORMAL("Normal", 24, 0.14, 0.12, true),
+        HARD  ("Hard",   10, 0.05, 0.08, true);
+
+        final String label; final int reaction; final double aimError, fireCone; final boolean smart;
+        Difficulty(String l, int r, double a, double f, boolean s) { label = l; reaction = r; aimError = a; fireCone = f; smart = s; }
+    }
+
+    /** What a soldier wants to do this tick, from the keyboard or from the computer. */
+    static class Input { double dx, dy; boolean fire, nade, reload; }
+
     // ------------------------------------------------------------------ weapons
     enum Weapon {
         //      name        dmg  pellets spread  speed delay  mag  reserve reload
@@ -41,7 +54,8 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
 
     // ------------------------------------------------------------------ entities
     static class Player {
-        final int id; final String name; final Color color, dark;
+        final int id; String name; final Color color, dark;
+        boolean cpu;
         final int up, down, left, right, fire, nade, reload;
         final int altFire, altNade, altReload;
         double x, y, angle, hp;
@@ -181,6 +195,10 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
     final Set<Integer> pressedOnce = new HashSet<>();
 
     State state = State.MENU;
+    boolean cpuMode = true;
+    Difficulty difficulty = Difficulty.NORMAL;
+    int menuRow = 0; // 0 mode, 1 map, 2 difficulty
+    Bot bot;
     Player p1, p2;
     final List<Bullet> bullets = new ArrayList<>();
     final List<Grenade> grenades = new ArrayList<>();
@@ -207,6 +225,8 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
                 KeyEvent.VK_SLASH, KeyEvent.VK_PERIOD, KeyEvent.VK_COMMA,
                 KeyEvent.VK_NUMPAD0, KeyEvent.VK_NUMPAD1, KeyEvent.VK_NUMPAD2);
         for (Player p : List.of(p1, p2)) { p.giveWeapon(Weapon.RIFLE); p.hp = 100; p.grenades = 2; }
+        bot = new Bot(p2);
+        applyMode();
         timer.start();
     }
 
@@ -234,7 +254,13 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         pickups.add(new Pickup(MAP_W / 2.0, MAP_H / 2.0, 'N')); // one sniper rifle in the middle of the map
     }
 
+    void applyMode() {
+        p2.cpu = cpuMode;
+        p2.name = cpuMode ? "CPU" : "BRAVO";
+    }
+
     void newMatch() {
+        applyMode();
         for (Player p : List.of(p1, p2)) {
             p.kills = 0; p.deaths = 0;
             spawn(p);
@@ -258,6 +284,7 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         p.hp = 100; p.alive = true; p.grenades = 2;
         p.protectTicks = FPS * 2; p.sinceHit = 999; p.flash = 0;
         p.giveWeapon(Weapon.RIFLE);
+        if (p.cpu) bot.reset();
     }
 
     // ------------------------------------------------------------------ loop
@@ -297,11 +324,8 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         if (p.flash > 0) p.flash--;
 
         // Movement: soldier faces the direction they move.
-        double dx = 0, dy = 0;
-        if (down(p.up)) dy -= 1;
-        if (down(p.down)) dy += 1;
-        if (down(p.left)) dx -= 1;
-        if (down(p.right)) dx += 1;
+        Input in = p.cpu ? bot.think(p == p1 ? p2 : p1) : humanInput(p);
+        double dx = in.dx, dy = in.dy;
         if (dx != 0 || dy != 0) {
             double len = Math.hypot(dx, dy);
             double speed = p.weapon == Weapon.SNIPER ? 2.2 : p.weapon == Weapon.SMG ? 3.0 : 2.6;
@@ -324,19 +348,19 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
                 p.mag += take;
                 if (p.reserve >= 0) p.reserve -= take;
             }
-        } else if (tapped(p.reload, p.altReload) && p.mag < p.weapon.mag && p.reserve != 0) {
+        } else if (in.reload && p.mag < p.weapon.mag && p.reserve != 0) {
             startReload(p);
         }
 
         // Shooting
-        if (down(p.fire, p.altFire) && p.cooldown == 0 && p.reloadTicks == 0) {
+        if (in.fire && p.cooldown == 0 && p.reloadTicks == 0) {
             if (p.mag > 0) shoot(p);
             else if (p.reserve != 0) startReload(p);
             else { p.giveWeapon(Weapon.RIFLE); addFeed(p.name + " is out of ammo", Color.GRAY); }
         }
 
         // Grenades
-        if (tapped(p.nade, p.altNade) && p.grenades > 0) {
+        if (in.nade && p.grenades > 0) {
             p.grenades--;
             Grenade g = new Grenade();
             g.owner = p; g.fuse = (int) (FPS * 1.6);
@@ -345,6 +369,19 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
             grenades.add(g);
             sound.play("throw");
         }
+    }
+
+    Input humanInput(Player p) {
+        Input in = new Input();
+        Player o = cpuMode && p == p1 ? p2 : null; // playing solo: the right-hand keys work too
+        if (down(p.up) || o != null && down(o.up)) in.dy -= 1;
+        if (down(p.down) || o != null && down(o.down)) in.dy += 1;
+        if (down(p.left) || o != null && down(o.left)) in.dx -= 1;
+        if (down(p.right) || o != null && down(o.right)) in.dx += 1;
+        in.fire = down(p.fire, p.altFire) || o != null && down(o.fire, o.altFire);
+        in.nade = tapped(p.nade, p.altNade) || o != null && tapped(o.nade, o.altNade);
+        in.reload = tapped(p.reload, p.altReload) || o != null && tapped(o.reload, o.altReload);
+        return in;
     }
 
     void startReload(Player p) {
@@ -358,11 +395,12 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         p.cooldown = w.delay;
         p.protectTicks = 0; // shooting cancels spawn protection
         double mx = p.x + Math.cos(p.angle) * 18, my = p.y + Math.sin(p.angle) * 18;
+        double bx = p.x + Math.cos(p.angle) * 8, by = p.y + Math.sin(p.angle) * 8; // start inside the body so point-blank shots hit
         for (int i = 0; i < w.pellets; i++) {
             double a = p.angle + (rng.nextDouble() - 0.5) * 2 * w.spread;
             double spd = w.speed * (w.pellets > 1 ? 0.8 + rng.nextDouble() * 0.4 : 1);
             Bullet b = new Bullet();
-            b.x = mx; b.y = my; b.vx = Math.cos(a) * spd; b.vy = Math.sin(a) * spd;
+            b.x = bx; b.y = by; b.vx = Math.cos(a) * spd; b.vy = Math.sin(a) * spd;
             b.dmg = w.dmg; b.owner = p; b.weapon = w; b.life = w == Weapon.SHOTGUN ? 22 : 120;
             bullets.add(b);
         }
@@ -576,7 +614,8 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         else if (state == State.PAUSED) overlay(g, "PAUSED", "P resume   -   M quit to menu", Color.YELLOW);
         else if (state == State.OVER) {
             Player w = p1.kills >= KILLS_TO_WIN ? p1 : p2;
-            overlay(g, w.name + " WINS", p1.kills + " - " + p2.kills + "      ENTER rematch   -   M change map", w.color);
+            String title = cpuMode ? (w == p1 ? "VICTORY" : "DEFEATED") : w.name + " WINS";
+            overlay(g, title, p1.kills + " - " + p2.kills + "      ENTER rematch   -   M change map", w.color);
         }
     }
 
@@ -712,9 +751,9 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         g.fillRoundRect(MAP_W / 2 - 110, 4, 220, 30, 10, 10);
         g.setFont(new Font("SansSerif", Font.BOLD, 18));
         FontMetrics fm = g.getFontMetrics();
-        g.setColor(p1.color); g.drawString("ALPHA", MAP_W / 2 - 100, 25);
+        g.setColor(p1.color); g.drawString(p1.name, MAP_W / 2 - 100, 25);
         g.setColor(Color.WHITE); g.drawString(score, MAP_W / 2 - fm.stringWidth(score) / 2, 25);
-        g.setColor(p2.color); g.drawString("BRAVO", MAP_W / 2 + 100 - fm.stringWidth("BRAVO"), 25);
+        g.setColor(p2.color); g.drawString(p2.name, MAP_W / 2 + 100 - fm.stringWidth(p2.name), 25);
 
         // kill feed
         g.setFont(new Font("SansSerif", Font.BOLD, 13));
@@ -774,8 +813,10 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         }
         g.setFont(new Font("SansSerif", Font.PLAIN, 10));
         g.setColor(Color.GRAY);
-        String keys = p == p1 ? "WASD move  F/Space shoot  G/Q grenade  R/E reload"
-                              : "Arrows move  / shoot  . grenade  , reload";
+        String keys = p.cpu ? "Computer opponent  (" + difficulty.label + ")"
+                : p == p1 && cpuMode ? "WASD/Arrows move  F/Space/'/' shoot  G/Q/. grenade  R/E/, reload"
+                : p == p1 ? "WASD move  F/Space shoot  G/Q grenade  R/E reload"
+                : "Arrows move  / shoot  . grenade  , reload";
         g.drawString(keys, x, y + 52);
     }
 
@@ -790,27 +831,49 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         g.setColor(new Color(0, 0, 0, 185));
         g.fillRect(0, 0, MAP_W, MAP_H + HUD_H);
         centered(g, "FRONTLINE DUEL", 64, new Color(240, 200, 60), 120);
-        centered(g, "2-player top-down shooter   -   first to " + KILLS_TO_WIN + " kills wins", 18, Color.LIGHT_GRAY, 155);
+        centered(g, "Top-down shooter   -   vs the computer or 2 players   -   first to " + KILLS_TO_WIN + " kills wins", 18, Color.LIGHT_GRAY, 155);
 
-        // map selector
+        // settings
         g.setColor(new Color(0, 0, 0, 170));
-        g.fillRoundRect(MAP_W / 2 - 300, 180, 600, 95, 16, 16);
-        centered(g, "MAP  " + (mapIndex + 1) + " / " + MAPS.length, 14, Color.GRAY, 202);
-        centered(g, "<    " + map.name() + "    >", 30, Color.WHITE, 238);
-        centered(g, map.desc(), 15, Color.LIGHT_GRAY, 262);
+        g.fillRoundRect(MAP_W / 2 - 320, 172, 640, 145, 16, 16);
+        String[] labels = {"MODE", "MAP", "DIFFICULTY"};
+        String[] values = {cpuMode ? "1 PLAYER  vs  CPU" : "2 PLAYERS", map.name(), cpuMode ? difficulty.label : "-"};
+        for (int i = 0; i < 3; i++) {
+            int ry = 207 + i * 42;
+            boolean sel = i == menuRow, off = i == 2 && !cpuMode;
+            Color c = off ? new Color(90, 90, 90) : sel ? new Color(240, 200, 60) : Color.WHITE;
+            g.setFont(new Font("SansSerif", Font.BOLD, 14));
+            g.setColor(sel ? c : Color.GRAY);
+            g.drawString(labels[i], MAP_W / 2 - 290, ry);
+            String v = sel && !off ? "<   " + values[i] + "   >" : values[i];
+            g.setFont(new Font("SansSerif", Font.BOLD, 24));
+            FontMetrics fm = g.getFontMetrics();
+            g.setColor(c);
+            g.drawString(v, MAP_W / 2 + 60 - fm.stringWidth(v) / 2, ry + 2);
+        }
+        centered(g, map.desc(), 14, Color.LIGHT_GRAY, 340);
 
-        int y = 330;
-        centered(g, "ALPHA (left)", 22, p1.color, y);
-        centered(g, "WASD move   -   F or SPACE shoot   -   G or Q grenade   -   R or E reload", 16, Color.WHITE, y + 26);
-        centered(g, "BRAVO (right)", 22, p2.color, y + 80);
-        centered(g, "ARROWS move   -   /  shoot   -   .  grenade   -   ,  reload   (or Numpad 0 / 1 / 2)", 16, Color.WHITE, y + 106);
+        int y = 390;
+        if (cpuMode) {
+            centered(g, "YOU  -  ALPHA", 22, p1.color, y);
+            centered(g, "WASD or ARROWS move   -   F / SPACE / '/' shoot   -   G / Q / . grenade   -   R / E / , reload", 15, Color.WHITE, y + 26);
+            centered(g, "CPU  -  BRAVO  (" + difficulty.label + ")", 22, p2.color, y + 76);
+            centered(g, difficulty == Difficulty.EASY ? "Slow to react and not very accurate. Good for learning."
+                      : difficulty == Difficulty.NORMAL ? "Hunts you, grabs weapons and health, throws grenades."
+                      : "Fast reactions, sharp aim, and it knows how to use grenades.", 15, Color.WHITE, y + 102);
+        } else {
+            centered(g, "ALPHA (left)", 22, p1.color, y);
+            centered(g, "WASD move   -   F or SPACE shoot   -   G or Q grenade   -   R or E reload", 16, Color.WHITE, y + 26);
+            centered(g, "BRAVO (right)", 22, p2.color, y + 76);
+            centered(g, "ARROWS move   -   /  shoot   -   .  grenade   -   ,  reload   (or Numpad 0 / 1 / 2)", 16, Color.WHITE, y + 102);
+        }
 
-        centered(g, "You aim where you walk. Grab SHOTGUN, SMG and SNIPER pickups, health and grenades.", 15, Color.LIGHT_GRAY, y + 160);
-        centered(g, "Stay out of fire for 4 seconds to regenerate health. Water slows you down.", 15, Color.LIGHT_GRAY, y + 182);
+        centered(g, "You aim where you walk. Grab SHOTGUN, SMG and SNIPER pickups, health and grenades.", 15, Color.LIGHT_GRAY, y + 150);
+        centered(g, "Stay out of fire for 4 seconds to regenerate health. Water slows you down.", 15, Color.LIGHT_GRAY, y + 172);
 
         if ((System.currentTimeMillis() / 500) % 2 == 0)
-            centered(g, "Press ENTER to deploy", 26, Color.WHITE, y + 245);
-        centered(g, "A / D  or  LEFT / RIGHT  pick map   -   P pause   -   M menu   -   ESC quit", 14, Color.GRAY, y + 275);
+            centered(g, "Press ENTER to deploy", 26, Color.WHITE, y + 225);
+        centered(g, "UP / DOWN choose   -   LEFT / RIGHT change   -   P pause   -   M menu   -   ESC quit", 14, Color.GRAY, y + 255);
     }
 
     void centered(Graphics2D g, String s, int size, Color c, int y) {
@@ -832,9 +895,27 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         else if (k == KeyEvent.VK_M && (state == State.PAUSED || state == State.OVER)) {
             state = State.MENU;
             bullets.clear(); grenades.clear(); particles.clear(); feed.clear();
-        } else if (state == State.MENU && (k == KeyEvent.VK_LEFT || k == KeyEvent.VK_A)) changeMap(-1);
-        else if (state == State.MENU && (k == KeyEvent.VK_RIGHT || k == KeyEvent.VK_D)) changeMap(1);
+        } else if (state == State.MENU && (k == KeyEvent.VK_LEFT || k == KeyEvent.VK_A)) changeSetting(-1);
+        else if (state == State.MENU && (k == KeyEvent.VK_RIGHT || k == KeyEvent.VK_D)) changeSetting(1);
+        else if (state == State.MENU && (k == KeyEvent.VK_UP || k == KeyEvent.VK_W)) moveMenu(-1);
+        else if (state == State.MENU && (k == KeyEvent.VK_DOWN || k == KeyEvent.VK_S)) moveMenu(1);
         else if (k == KeyEvent.VK_ESCAPE) System.exit(0);
+    }
+
+    void moveMenu(int dir) {
+        int rows = cpuMode ? 3 : 2;
+        menuRow = (menuRow + dir + rows) % rows;
+        sound.play("reload");
+    }
+
+    void changeSetting(int dir) {
+        if (menuRow == 0) { cpuMode = !cpuMode; applyMode(); sound.play("pickup"); }
+        else if (menuRow == 1) changeMap(dir);
+        else {
+            Difficulty[] all = Difficulty.values();
+            difficulty = all[(difficulty.ordinal() + dir + all.length) % all.length];
+            sound.play("pickup");
+        }
     }
 
     void changeMap(int dir) {
@@ -845,6 +926,153 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
 
     @Override public void keyReleased(KeyEvent e) { held.remove(e.getKeyCode()); }
     @Override public void keyTyped(KeyEvent e) { }
+
+    // ------------------------------------------------------------------ computer opponent
+    /**
+     * Drives a soldier with the same Input a human produces, so it obeys the same rules
+     * (speed, facing, ammo, reloads). It finds its way around walls with a breadth-first search on the tile grid.
+     */
+    class Bot {
+        final Player me;
+        int seenTicks, repathTicks, stuckTicks, unstickTicks, nadeCooldown, aimTicks;
+        double aimOffset, lastX, lastY, unstickAngle;
+        List<int[]> path = new ArrayList<>();
+        int goalR = -1, goalC = -1;
+
+        Bot(Player me) { this.me = me; }
+
+        void reset() {
+            path.clear(); seenTicks = 0; stuckTicks = 0; unstickTicks = 0;
+            nadeCooldown = FPS * 3; lastX = me.x; lastY = me.y;
+        }
+
+        Input think(Player enemy) {
+            Difficulty d = difficulty;
+            Input in = new Input();
+            if (nadeCooldown > 0) nadeCooldown--;
+            if (--aimTicks <= 0) { aimOffset = (rng.nextDouble() * 2 - 1) * d.aimError; aimTicks = 30; }
+
+            boolean see = enemy.alive && lineOfSight(me.x, me.y, enemy.x, enemy.y);
+            seenTicks = see ? seenTicks + 1 : 0;
+            double dist = Math.hypot(enemy.x - me.x, enemy.y - me.y);
+            Grenade danger = d.smart ? nearestGrenade(120) : null;
+
+            if (danger != null) {
+                // run from a grenade that is about to go off
+                steer(in, Math.atan2(me.y - danger.y, me.x - danger.x));
+            } else if (see) {
+                double toEnemy = Math.atan2(enemy.y - me.y, enemy.x - me.x);
+                double range = me.weapon == Weapon.SHOTGUN ? 170 : me.weapon == Weapon.SMG ? 400 : 2000;
+                double keep = me.weapon == Weapon.SHOTGUN ? 90 : me.weapon == Weapon.SMG ? 150
+                            : me.weapon == Weapon.SNIPER ? 320 : 220;
+                double aim = toEnemy + aimOffset;
+                double aimErr = Math.abs(Math.atan2(Math.sin(aim - me.angle), Math.cos(aim - me.angle)));
+                // Facing follows movement, so: close in while far away; once in range, tap toward
+                // the enemy to turn and then hold still to shoot (same thing a human player does).
+                if (dist > keep || aimErr > 0.05) steer(in, aim);
+                double off = Math.abs(Math.atan2(Math.sin(toEnemy - me.angle), Math.cos(toEnemy - me.angle)));
+                double cone = d.fireCone + (me.weapon == Weapon.SHOTGUN ? 0.15 : 0);
+                if (seenTicks >= d.reaction && off < cone && dist < range * 1.2) in.fire = true;
+                if (d.smart && nadeCooldown == 0 && me.grenades > 0 && dist > 110 && dist < 230
+                        && off < 0.3 && rng.nextDouble() < 0.03) {
+                    in.nade = true;
+                    nadeCooldown = FPS * 6;
+                }
+            } else {
+                if (me.reloadTicks == 0 && me.reserve != 0 && me.mag < me.weapon.mag / 2) in.reload = true;
+                double[] goal = chooseGoal(enemy);
+                moveTo(in, goal[0], goal[1]);
+            }
+
+            // get unstuck if walking into a wall
+            double moved = Math.hypot(me.x - lastX, me.y - lastY);
+            lastX = me.x; lastY = me.y;
+            if ((in.dx != 0 || in.dy != 0) && moved < 0.3) stuckTicks++; else stuckTicks = 0;
+            if (stuckTicks > 15) {
+                unstickTicks = 20; unstickAngle = rng.nextDouble() * Math.PI * 2;
+                stuckTicks = 0; path.clear();
+            }
+            if (unstickTicks > 0) { unstickTicks--; steer(in, unstickAngle); }
+            return in;
+        }
+
+        double[] chooseGoal(Player enemy) {
+            Difficulty d = difficulty;
+            if (d.smart) {
+                Pickup want = null;
+                if (me.hp < 50) want = nearestPickup("H", 9999);
+                if (want == null && me.weapon == Weapon.RIFLE) want = nearestPickup("SMN", 320);
+                if (want == null && me.grenades == 0) want = nearestPickup("G", 260);
+                if (want != null) return new double[]{want.x, want.y};
+            }
+            if (enemy.alive) return new double[]{enemy.x, enemy.y};
+            return new double[]{MAP_W / 2.0, MAP_H / 2.0};
+        }
+
+        Pickup nearestPickup(String types, double maxDist) {
+            Pickup best = null;
+            double bestD = maxDist;
+            for (Pickup pk : pickups) {
+                if (pk.respawn > 0 || types.indexOf(pk.type) < 0) continue;
+                double dd = Math.hypot(pk.x - me.x, pk.y - me.y);
+                if (dd < bestD) { bestD = dd; best = pk; }
+            }
+            return best;
+        }
+
+        Grenade nearestGrenade(double radius) {
+            for (Grenade g : grenades)
+                if (Math.hypot(g.x - me.x, g.y - me.y) < radius) return g;
+            return null;
+        }
+
+        void steer(Input in, double angle) { in.dx = Math.cos(angle); in.dy = Math.sin(angle); }
+
+        void moveTo(Input in, double tx, double ty) {
+            int tr = (int) (ty / TILE), tc = (int) (tx / TILE);
+            if (--repathTicks <= 0 || tr != goalR || tc != goalC || path.isEmpty()) {
+                path = findPath((int) (me.y / TILE), (int) (me.x / TILE), tr, tc);
+                goalR = tr; goalC = tc; repathTicks = 20;
+            }
+            while (!path.isEmpty()) {
+                int[] n = path.get(0);
+                if (Math.hypot(n[1] * TILE + TILE / 2.0 - me.x, n[0] * TILE + TILE / 2.0 - me.y) < 8) path.remove(0);
+                else break;
+            }
+            if (path.isEmpty()) { steer(in, Math.atan2(ty - me.y, tx - me.x)); return; }
+            int[] n = path.get(0);
+            steer(in, Math.atan2(n[0] * TILE + TILE / 2.0 - me.y, n[1] * TILE + TILE / 2.0 - me.x));
+        }
+
+        /** Breadth-first search over open tiles; returns the tiles to walk through (start excluded). */
+        List<int[]> findPath(int sr, int sc, int tr, int tc) {
+            List<int[]> out = new ArrayList<>();
+            if (sr == tr && sc == tc) return out;
+            int[] prev = new int[ROWS * COLS];
+            Arrays.fill(prev, -1);
+            ArrayDeque<Integer> queue = new ArrayDeque<>();
+            int start = sr * COLS + sc, target = tr * COLS + tc;
+            prev[start] = start;
+            queue.add(start);
+            int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            while (!queue.isEmpty()) {
+                int cur = queue.poll();
+                if (cur == target) break;
+                int r = cur / COLS, c = cur % COLS;
+                for (int[] dd : dirs) {
+                    int nr = r + dd[0], nc = c + dd[1];
+                    if (nr < 0 || nc < 0 || nr >= ROWS || nc >= COLS || wall[nr][nc]) continue;
+                    int ni = nr * COLS + nc;
+                    if (prev[ni] != -1) continue;
+                    prev[ni] = cur;
+                    queue.add(ni);
+                }
+            }
+            if (prev[target] == -1) return out;
+            for (int cur = target; cur != start; cur = prev[cur]) out.add(0, new int[]{cur / COLS, cur % COLS});
+            return out;
+        }
+    }
 
     // ------------------------------------------------------------------ sound (synthesized, no files)
     static class Sound {

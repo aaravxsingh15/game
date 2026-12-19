@@ -2,9 +2,9 @@
 
 Games written in **pure Java**: only the standard library (Swing/AWT/javax.sound), no external libraries or build tools. Needs Java 11 or newer.
 
-## Frontline Duel (2 players)
+## Frontline Duel (1 or 2 players)
 
-A top-down military shooter for two players on one keyboard. First to **15 kills** wins.
+A top-down military shooter. Play against the computer, or against a friend on the same keyboard. First to **15 kills** wins.
 
 ```bash
 java src/Frontline.java
@@ -15,7 +15,19 @@ java src/Frontline.java
 | ALPHA (green)   | WASD   | F or Space  | G or Q   | R or E   |
 | BRAVO (red)     | Arrows | `/` or Num0 | `.` or Num1 | `,` or Num2 |
 
-Enter starts the match, P pauses and Esc quits. In the menu, use A/D or Left/Right to pick a map. M goes back to the menu from the pause or game-over screen.
+In the menu, use Up/Down to choose a setting and Left/Right to change it: **mode** (1 Player vs CPU or 2 Players), **map** and **difficulty**. Enter starts the match, P pauses and Esc quits. M goes back to the menu from the pause or game-over screen.
+
+### Playing against the computer
+
+The computer plays as Bravo. You play as Alpha and can use either set of keys above.
+
+| Difficulty | Behaviour |
+|------------|-----------|
+| Easy       | Slow to react and not very accurate. It only hunts you. |
+| Normal     | Grabs weapons and health, throws grenades and runs from yours |
+| Hard       | All of Normal, plus fast reactions and sharp aim |
+
+The bot follows the same rules as you: the same speed, ammo and reloads, and it aims by facing the way it moves. It finds its way around walls by searching the map grid.
 
 ### Maps
 
