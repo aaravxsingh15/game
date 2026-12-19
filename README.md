@@ -4,6 +4,18 @@ Games written in **pure Java**: only the standard library (Swing/AWT/javax.sound
 
 ## Frontline Duel (1 or 2 players)
 
+### Download and play (no coding needed)
+
+Get the latest build from the **[Releases page](https://github.com/aaravxsingh15/game/releases/tag/frontline-latest)**:
+
+- **Windows:** `FrontlineDuel-Windows.zip`. Unzip it and double-click `FrontlineDuel.exe`.
+- **Mac:** `FrontlineDuel-Mac-AppleSilicon.dmg` (M1 or newer) or `FrontlineDuel-Mac-Intel.dmg`. Drag the app to Applications. The first time, right-click it and choose Open.
+- **Anything with Java 17+:** `FrontlineDuel.jar`. Double-click it.
+
+The Windows and Mac apps include Java, so nothing else needs installing. They aren't code-signed, so Windows and macOS warn you the first time you open them. GitHub rebuilds these files automatically (see `.github/workflows/build.yml`) whenever the game code changes.
+
+### Run from source
+
 A top-down military shooter. Play against the computer, or against a friend on the same keyboard. First to **15 kills** wins.
 
 ```bash

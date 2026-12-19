@@ -1,0 +1,110 @@
+name: Build Frontline Duel
+
+# Builds a runnable JAR plus native Windows and macOS apps (with Java bundled, so players
+# don't need Java installed) and publishes them on the "frontline-latest" GitHub release.
+
+on:
+  push:
+    branches: ["claude/laughing-brown-w0nplr", "main", "master"]
+    paths: ["src/**", ".github/workflows/build.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  jar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build JAR
+        run: |
+          mkdir -p build dist
+          javac --release 17 -d build src/Frontline.java
+          jar --create --file dist/FrontlineDuel.jar --main-class Frontline -C build .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrontlineDuel-jar
+          path: dist/FrontlineDuel.jar
+
+  native:
+    needs: jar
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows
+          - os: macos-latest
+            label: Mac-AppleSilicon
+          - os: macos-15-intel
+            label: Mac-Intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/download-artifact@v4
+        with:
+          name: FrontlineDuel-jar
+          path: dist
+
+      - name: Package Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          jpackage --type app-image --name FrontlineDuel --input dist --main-jar FrontlineDuel.jar `
+            --main-class Frontline --app-version 1.0.0 --add-modules java.desktop `
+            --jlink-options "--strip-debug --no-man-pages --no-header-files --compress=zip-6" --dest out
+          Compress-Archive -Path out/FrontlineDuel -DestinationPath FrontlineDuel-Windows.zip
+
+      - name: Package macOS app
+        if: runner.os == 'macOS'
+        run: |
+          jpackage --type dmg --name FrontlineDuel --input dist --main-jar FrontlineDuel.jar \
+            --main-class Frontline --app-version 1.0.0 --add-modules java.desktop \
+            --jlink-options "--strip-debug --no-man-pages --no-header-files --compress=zip-6" --dest out
+          mv out/*.dmg "FrontlineDuel-${{ matrix.label }}.dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrontlineDuel-${{ matrix.label }}
+          path: FrontlineDuel-*
+
+  release:
+    needs: [jar, native]
+    if: always() && needs.jar.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Publish to the frontline-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          ls -la files
+          cat > notes.md <<'EOF'
+          **Frontline Duel**: a top-down shooter for 1 player (vs the computer) or 2 players on one keyboard.
+
+          | Your computer | Download | How to start |
+          |---|---|---|
+          | Windows | `FrontlineDuel-Windows.zip` | Unzip, open the folder, double-click `FrontlineDuel.exe`. If SmartScreen appears: **More info** then **Run anyway**. |
+          | Mac (M1/M2/M3/M4) | `FrontlineDuel-Mac-AppleSilicon.dmg` | Open it, drag FrontlineDuel to Applications. The first time, **right-click the app, then Open, then Open**. |
+          | Mac (Intel) | `FrontlineDuel-Mac-Intel.dmg` | Same as above. |
+          | Any computer with Java 17+ | `FrontlineDuel.jar` | Double-click it, or run `java -jar FrontlineDuel.jar`. |
+
+          The Windows and Mac versions include Java, so nothing else needs installing.
+          The apps are not code-signed, which is why Windows and macOS show a warning the first time.
+          EOF
+          gh release delete frontline-latest --repo "$REPO" --cleanup-tag --yes || true
+          gh release create frontline-latest files/* --repo "$REPO" --target "$GITHUB_SHA" \
+            --title "Frontline Duel - download" --notes-file notes.md
