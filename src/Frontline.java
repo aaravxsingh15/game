@@ -36,7 +36,7 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
     }
 
     /** What a soldier wants to do this tick, from the keyboard or from the computer. */
-    static class Input { double dx, dy; boolean fire, nade, reload; }
+    static class Input { double dx, dy, aim = Double.NaN; boolean fire, nade, reload; } // aim: NaN = face where you walk
 
     // ------------------------------------------------------------------ weapons
     enum Weapon {
@@ -197,7 +197,11 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
     State state = State.MENU;
     boolean cpuMode = true;
     Difficulty difficulty = Difficulty.NORMAL;
-    int menuRow = 0; // 0 mode, 1 map, 2 difficulty
+    int menuRow = 0; // 0 mode, 1 map, 2 difficulty, 3 aim
+    boolean mouseAim = true;           // Alpha aims with the mouse
+    double mouseX = MAP_W / 2.0, mouseY = MAP_H / 2.0;
+    boolean mouseFire, mouseNade;
+    boolean cursorHidden;
     Bot bot;
     Player p1, p2;
     final List<Bullet> bullets = new ArrayList<>();
@@ -213,6 +217,20 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         setBackground(Color.BLACK);
         setFocusable(true);
         addKeyListener(this);
+        MouseAdapter mouse = new MouseAdapter() {
+            @Override public void mouseMoved(MouseEvent e) { mouseX = e.getX(); mouseY = e.getY(); }
+            @Override public void mouseDragged(MouseEvent e) { mouseX = e.getX(); mouseY = e.getY(); }
+            @Override public void mousePressed(MouseEvent e) {
+                requestFocusInWindow();
+                if (SwingUtilities.isLeftMouseButton(e)) mouseFire = true;
+                if (SwingUtilities.isRightMouseButton(e)) mouseNade = true;
+            }
+            @Override public void mouseReleased(MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e)) mouseFire = false;
+            }
+        };
+        addMouseListener(mouse);
+        addMouseMotionListener(mouse);
         setFocusTraversalKeysEnabled(false);
         buildMap();
 
@@ -293,6 +311,8 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         if (state == State.PLAYING) update();
         else updateParticles();
         pressedOnce.clear();
+        mouseNade = false;
+        updateCursor();
         repaint();
     }
 
@@ -323,16 +343,16 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         if (p.protectTicks > 0) p.protectTicks--;
         if (p.flash > 0) p.flash--;
 
-        // Movement: soldier faces the direction they move.
+        // Movement: soldier faces the direction they move, unless aiming with the mouse.
         Input in = p.cpu ? bot.think(p == p1 ? p2 : p1) : humanInput(p);
+        if (!Double.isNaN(in.aim)) p.angle = in.aim;
         double dx = in.dx, dy = in.dy;
         if (dx != 0 || dy != 0) {
             double len = Math.hypot(dx, dy);
             double speed = p.weapon == Weapon.SNIPER ? 2.2 : p.weapon == Weapon.SMG ? 3.0 : 2.6;
             if (inWater(p.x, p.y)) speed *= 0.5;
             moveWithCollision(p, dx / len * speed, dy / len * speed);
-            double target = Math.atan2(dy, dx);
-            p.angle = turnToward(p.angle, target, 0.35);
+            if (Double.isNaN(in.aim)) p.angle = turnToward(p.angle, Math.atan2(dy, dx), 0.35);
         }
 
         // Health regeneration after staying out of fire.
@@ -381,7 +401,44 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         in.fire = down(p.fire, p.altFire) || o != null && down(o.fire, o.altFire);
         in.nade = tapped(p.nade, p.altNade) || o != null && tapped(o.nade, o.altNade);
         in.reload = tapped(p.reload, p.altReload) || o != null && tapped(o.reload, o.altReload);
+        if (p == p1 && mouseAim) {
+            in.aim = Math.atan2(mouseY - p.y, mouseX - p.x);
+            in.fire |= mouseFire;
+            in.nade |= mouseNade;
+        }
         return in;
+    }
+
+    /** Hide the system pointer while aiming with the mouse in a match; a crosshair is drawn instead. */
+    void updateCursor() {
+        boolean hide = mouseAim && state == State.PLAYING;
+        if (hide == cursorHidden) return;
+        cursorHidden = hide;
+        setCursor(hide ? Toolkit.getDefaultToolkit().createCustomCursor(
+                new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB), new Point(), "none")
+                : Cursor.getDefaultCursor());
+    }
+
+    void drawCrosshair(Graphics2D g) {
+        if (!mouseAim || state != State.PLAYING) return;
+        int x = (int) mouseX, y = (int) mouseY;
+        double spread = p1.alive ? p1.weapon.spread : 0;
+        int r = 6 + (int) (spread * 40) + (p1.alive && p1.cooldown > 0 ? 3 : 0);
+        g.setStroke(new BasicStroke(3));
+        g.setColor(new Color(0, 0, 0, 140));
+        drawCross(g, x, y, r);
+        g.setStroke(new BasicStroke(1.5f));
+        g.setColor(p1.alive && p1.reloadTicks > 0 ? Color.ORANGE : p1.color.brighter());
+        drawCross(g, x, y, r);
+        g.fillOval(x - 1, y - 1, 3, 3);
+        g.setStroke(new BasicStroke(1));
+    }
+
+    static void drawCross(Graphics2D g, int x, int y, int r) {
+        g.drawLine(x - r - 6, y, x - r, y);
+        g.drawLine(x + r, y, x + r + 6, y);
+        g.drawLine(x, y - r - 6, x, y - r);
+        g.drawLine(x, y + r, x, y + r + 6);
     }
 
     void startReload(Player p) {
@@ -609,6 +666,7 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
 
         g.setTransform(base);
         drawHud(g);
+        drawCrosshair(g);
 
         if (state == State.MENU) drawMenu(g);
         else if (state == State.PAUSED) overlay(g, "PAUSED", "P resume   -   M quit to menu", Color.YELLOW);
@@ -814,6 +872,7 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
         g.setFont(new Font("SansSerif", Font.PLAIN, 10));
         g.setColor(Color.GRAY);
         String keys = p.cpu ? "Computer opponent  (" + difficulty.label + ")"
+                : p == p1 && mouseAim ? (cpuMode ? "WASD/Arrows" : "WASD") + " move  Mouse aim  Left click shoot  Right click grenade  R reload"
                 : p == p1 && cpuMode ? "WASD/Arrows move  F/Space/'/' shoot  G/Q/. grenade  R/E/, reload"
                 : p == p1 ? "WASD move  F/Space shoot  G/Q grenade  R/E reload"
                 : "Arrows move  / shoot  . grenade  , reload";
@@ -835,10 +894,11 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
 
         // settings
         g.setColor(new Color(0, 0, 0, 170));
-        g.fillRoundRect(MAP_W / 2 - 320, 172, 640, 145, 16, 16);
-        String[] labels = {"MODE", "MAP", "DIFFICULTY"};
-        String[] values = {cpuMode ? "1 PLAYER  vs  CPU" : "2 PLAYERS", map.name(), cpuMode ? difficulty.label : "-"};
-        for (int i = 0; i < 3; i++) {
+        g.fillRoundRect(MAP_W / 2 - 320, 172, 640, 185, 16, 16);
+        String[] labels = {"MODE", "MAP", "DIFFICULTY", "ALPHA AIM"};
+        String[] values = {cpuMode ? "1 PLAYER  vs  CPU" : "2 PLAYERS", map.name(), cpuMode ? difficulty.label : "-",
+                           mouseAim ? "Mouse" : "Keyboard"};
+        for (int i = 0; i < 4; i++) {
             int ry = 207 + i * 42;
             boolean sel = i == menuRow, off = i == 2 && !cpuMode;
             Color c = off ? new Color(90, 90, 90) : sel ? new Color(240, 200, 60) : Color.WHITE;
@@ -851,24 +911,27 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
             g.setColor(c);
             g.drawString(v, MAP_W / 2 + 60 - fm.stringWidth(v) / 2, ry + 2);
         }
-        centered(g, map.desc(), 14, Color.LIGHT_GRAY, 340);
+        centered(g, map.desc(), 14, Color.LIGHT_GRAY, 380);
 
-        int y = 390;
+        int y = 425;
         if (cpuMode) {
             centered(g, "YOU  -  ALPHA", 22, p1.color, y);
-            centered(g, "WASD or ARROWS move   -   F / SPACE / '/' shoot   -   G / Q / . grenade   -   R / E / , reload", 15, Color.WHITE, y + 26);
+            centered(g, mouseAim ? "WASD or ARROWS move   -   MOUSE aim   -   LEFT CLICK shoot   -   RIGHT CLICK grenade   -   R reload"
+                                 : "WASD or ARROWS move   -   F / SPACE / '/' shoot   -   G / Q / . grenade   -   R / E / , reload", 15, Color.WHITE, y + 26);
             centered(g, "CPU  -  BRAVO  (" + difficulty.label + ")", 22, p2.color, y + 76);
             centered(g, difficulty == Difficulty.EASY ? "Slow to react and not very accurate. Good for learning."
                       : difficulty == Difficulty.NORMAL ? "Hunts you, grabs weapons and health, throws grenades."
                       : "Fast reactions, sharp aim, and it knows how to use grenades.", 15, Color.WHITE, y + 102);
         } else {
             centered(g, "ALPHA (left)", 22, p1.color, y);
-            centered(g, "WASD move   -   F or SPACE shoot   -   G or Q grenade   -   R or E reload", 16, Color.WHITE, y + 26);
+            centered(g, mouseAim ? "WASD move   -   MOUSE aim   -   LEFT CLICK shoot   -   RIGHT CLICK grenade   -   R reload"
+                                 : "WASD move   -   F or SPACE shoot   -   G or Q grenade   -   R or E reload", 16, Color.WHITE, y + 26);
             centered(g, "BRAVO (right)", 22, p2.color, y + 76);
             centered(g, "ARROWS move   -   /  shoot   -   .  grenade   -   ,  reload   (or Numpad 0 / 1 / 2)", 16, Color.WHITE, y + 102);
         }
 
-        centered(g, "You aim where you walk. Grab SHOTGUN, SMG and SNIPER pickups, health and grenades.", 15, Color.LIGHT_GRAY, y + 150);
+        centered(g, (mouseAim ? "Alpha aims with the mouse; keyboard aiming points where you walk. "
+                              : "You aim where you walk. ") + "Grab weapons, health and grenades.", 15, Color.LIGHT_GRAY, y + 150);
         centered(g, "Stay out of fire for 4 seconds to regenerate health. Water slows you down.", 15, Color.LIGHT_GRAY, y + 172);
 
         if ((System.currentTimeMillis() / 500) % 2 == 0)
@@ -903,14 +966,22 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
     }
 
     void moveMenu(int dir) {
-        int rows = cpuMode ? 3 : 2;
-        menuRow = (menuRow + dir + rows) % rows;
+        int[] rows = cpuMode ? new int[]{0, 1, 2, 3} : new int[]{0, 1, 3};
+        int idx = 0;
+        for (int i = 0; i < rows.length; i++) if (rows[i] == menuRow) idx = i;
+        menuRow = rows[(idx + dir + rows.length) % rows.length];
         sound.play("reload");
     }
 
     void changeSetting(int dir) {
-        if (menuRow == 0) { cpuMode = !cpuMode; applyMode(); sound.play("pickup"); }
+        if (menuRow == 0) {
+            cpuMode = !cpuMode;
+            mouseAim = cpuMode; // solo: mouse by default. 2 players: the mouse would sit on Bravo's keys
+            applyMode();
+            sound.play("pickup");
+        }
         else if (menuRow == 1) changeMap(dir);
+        else if (menuRow == 3) { mouseAim = !mouseAim; sound.play("pickup"); }
         else {
             Difficulty[] all = Difficulty.values();
             difficulty = all[(difficulty.ordinal() + dir + all.length) % all.length];
@@ -934,8 +1005,8 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
      */
     class Bot {
         final Player me;
-        int seenTicks, repathTicks, stuckTicks, unstickTicks, nadeCooldown, aimTicks;
-        double aimOffset, lastX, lastY, unstickAngle;
+        int seenTicks, repathTicks, stuckTicks, unstickTicks, nadeCooldown, aimTicks, lostTicks = 999;
+        double aimOffset, lastX, lastY, unstickAngle, lastSeenX, lastSeenY;
         List<int[]> path = new ArrayList<>();
         int goalR = -1, goalC = -1;
 
@@ -943,7 +1014,7 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
 
         void reset() {
             path.clear(); seenTicks = 0; stuckTicks = 0; unstickTicks = 0;
-            nadeCooldown = FPS * 3; lastX = me.x; lastY = me.y;
+            nadeCooldown = FPS * 3; lastX = me.x; lastY = me.y; lostTicks = 999;
         }
 
         Input think(Player enemy) {
@@ -954,6 +1025,7 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
 
             boolean see = enemy.alive && lineOfSight(me.x, me.y, enemy.x, enemy.y);
             seenTicks = see ? seenTicks + 1 : 0;
+            if (see) { lostTicks = 0; lastSeenX = enemy.x; lastSeenY = enemy.y; } else lostTicks++;
             double dist = Math.hypot(enemy.x - me.x, enemy.y - me.y);
             Grenade danger = d.smart ? nearestGrenade(120) : null;
 
@@ -969,7 +1041,8 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
                 double aimErr = Math.abs(Math.atan2(Math.sin(aim - me.angle), Math.cos(aim - me.angle)));
                 // Facing follows movement, so: close in while far away; once in range, tap toward
                 // the enemy to turn and then hold still to shoot (same thing a human player does).
-                if (dist > keep || aimErr > 0.05) steer(in, aim);
+                if (dist > keep && !clearPath(enemy)) moveTo(in, enemy.x, enemy.y); // walk around the corner
+                else if (dist > keep || aimErr > 0.05) steer(in, aim);
                 double off = Math.abs(Math.atan2(Math.sin(toEnemy - me.angle), Math.cos(toEnemy - me.angle)));
                 double cone = d.fireCone + (me.weapon == Weapon.SHOTGUN ? 0.15 : 0);
                 if (seenTicks >= d.reaction && off < cone && dist < range * 1.2) in.fire = true;
@@ -978,6 +1051,9 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
                     in.nade = true;
                     nadeCooldown = FPS * 6;
                 }
+            } else if (enemy.alive && lostTicks < 45) {
+                // just lost sight of the enemy: chase where they were last seen instead of changing plans
+                moveTo(in, lastSeenX, lastSeenY);
             } else {
                 if (me.reloadTicks == 0 && me.reserve != 0 && me.mag < me.weapon.mag / 2) in.reload = true;
                 double[] goal = chooseGoal(enemy);
@@ -1007,6 +1083,12 @@ public class Frontline extends JPanel implements ActionListener, KeyListener {
             }
             if (enemy.alive) return new double[]{enemy.x, enemy.y};
             return new double[]{MAP_W / 2.0, MAP_H / 2.0};
+        }
+
+        /** True if the bot's whole body (not just its centre) can walk straight to the target. */
+        boolean clearPath(Player t) {
+            double a = Math.atan2(t.y - me.y, t.x - me.x), ox = -Math.sin(a) * 9, oy = Math.cos(a) * 9;
+            return lineOfSight(me.x + ox, me.y + oy, t.x + ox, t.y + oy) && lineOfSight(me.x - ox, me.y - oy, t.x - ox, t.y - oy);
         }
 
         Pickup nearestPickup(String types, double maxDist) {

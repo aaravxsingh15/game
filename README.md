@@ -17,6 +17,20 @@ java src/Frontline.java
 
 In the menu, use Up/Down to choose a setting and Left/Right to change it: **mode** (1 Player vs CPU or 2 Players), **map** and **difficulty**. Enter starts the match, P pauses and Esc quits. M goes back to the menu from the pause or game-over screen.
 
+### Mouse aiming
+
+With **Alpha Aim: Mouse** (the default against the CPU), Alpha aims at the mouse pointer and can walk in one direction while shooting in another:
+
+| Action  | Input |
+|---------|-------|
+| Move    | WASD (or arrows when playing solo) |
+| Aim     | Mouse |
+| Shoot   | Left click (hold) |
+| Grenade | Right click |
+| Reload  | R |
+
+Mouse aiming starts off in 2-player mode, because the mouse would sit on Bravo's side of the keyboard. You can still turn it on in the menu.
+
 ### Playing against the computer
 
 The computer plays as Bravo. You play as Alpha and can use either set of keys above.
@@ -40,7 +54,7 @@ The bot follows the same rules as you: the same speed, ammo and reloads, and it 
 
 Every map is mirrored, so both sides are equal. To add your own, copy an entry in the `MAPS` array in `src/Frontline.java` and draw it with characters: `#` wall, `~` water, `1` spawn point, `S`/`M` shotgun/SMG, `H` health, `G` grenades.
 
-- You aim in the direction you walk.
+- With keyboard aiming, you aim in the direction you walk.
 - Everyone spawns with an assault rifle that has unlimited reserve ammo. Pick up a **Shotgun**, **SMG** or **Sniper** (the one in the middle of the map) for a stronger weapon. When its ammo runs out you go back to the rifle.
 - Grenades bounce off walls and explode after 1.6 seconds. They can hurt you too.
 - Health comes back if you avoid damage for 4 seconds, or grab a health pack straight away.
